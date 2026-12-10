@@ -10,9 +10,12 @@
 
 use core::{
     fmt,
+    future::Future,
     panic::{RefUnwindSafe, UnwindSafe},
 };
 use derive_more::{Deref, DerefMut};
+
+use crate::poll_observer::observed;
 
 crate::cfg::async_executor! {
     if {
@@ -47,21 +50,40 @@ pub struct Executor<'a>(ExecutorInner<'a>);
 #[derive(Deref, DerefMut, Default)]
 pub struct LocalExecutor<'a>(LocalExecutorInner<'a>);
 
-impl Executor<'_> {
+impl<'a> Executor<'a> {
     /// Construct a new [`Executor`]
     #[expect(clippy::allow_attributes, reason = "This lint may not always trigger.")]
     #[allow(dead_code, reason = "not all feature flags require this function")]
     pub const fn new() -> Self {
         Self(ExecutorInner::new())
     }
+
+    /// Spawns a task onto the executor. Each poll of the task is reported to
+    /// the [`TaskPollObserver`](crate::TaskPollObserver) installed at the time.
+    #[expect(clippy::allow_attributes, reason = "This lint may not always trigger.")]
+    #[allow(dead_code, reason = "not all feature flags require this function")]
+    pub fn spawn<T: Send + 'a>(
+        &self,
+        future: impl Future<Output = T> + Send + 'a,
+    ) -> async_task::Task<T> {
+        self.0.spawn(observed(future))
+    }
 }
 
-impl LocalExecutor<'_> {
+impl<'a> LocalExecutor<'a> {
     /// Construct a new [`LocalExecutor`]
     #[expect(clippy::allow_attributes, reason = "This lint may not always trigger.")]
     #[allow(dead_code, reason = "not all feature flags require this function")]
     pub const fn new() -> Self {
         Self(LocalExecutorInner::new())
+    }
+
+    /// Spawns a task onto the executor. Each poll of the task is reported to
+    /// the [`TaskPollObserver`](crate::TaskPollObserver) installed at the time.
+    #[expect(clippy::allow_attributes, reason = "This lint may not always trigger.")]
+    #[allow(dead_code, reason = "not all feature flags require this function")]
+    pub fn spawn<T: 'a>(&self, future: impl Future<Output = T> + 'a) -> async_task::Task<T> {
+        self.0.spawn(observed(future))
     }
 }
 

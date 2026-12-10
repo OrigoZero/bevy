@@ -75,6 +75,7 @@ pub type BoxedFuture<'a, T> = core::pin::Pin<Box<dyn ConditionalSendFuture<Outpu
 mod executor;
 pub mod futures;
 mod iter;
+mod poll_observer;
 mod slice;
 mod task;
 mod usages;
@@ -87,6 +88,7 @@ cfg::async_executor! {
 
 // Exports
 pub use iter::ParallelIterator;
+pub use poll_observer::{set_task_poll_observer, TaskPollObserver};
 pub use slice::{ParallelSlice, ParallelSliceMut};
 pub use task::Task;
 pub use usages::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool};

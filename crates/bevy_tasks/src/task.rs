@@ -38,7 +38,9 @@ cfg::web! {
                 spawn_local(async move {
                     // Catch any panics that occur when polling the future so they can
                     // be propagated back to the task handle.
-                    let value = CatchUnwind(AssertUnwindSafe(future)).await;
+                    let value =
+                        CatchUnwind(AssertUnwindSafe(crate::poll_observer::observed(future)))
+                            .await;
                     let _ = sender.send(value).await;
                 });
                 Self(receiver)

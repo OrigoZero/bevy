@@ -67,6 +67,49 @@ pub fn set_executor_observer(observer: Option<&'static ExecutorObserver>) {
     EXECUTOR_OBSERVER.store(observer, Ordering::Release);
 }
 
+/// What a run of an executor takes around each step it takes for a system:
+/// nothing ([`Unobserved`]), or the calls of the observer installed as the
+/// run started. A run is built for each, so a run with no observer holds no
+/// code of the observer's.
+pub(super) trait Steps: Copy {
+    /// Whether the steps are reported.
+    const OBSERVED: bool;
+    /// Called just before `step` is taken for `system`.
+    fn begin(self, step: ExecutorStep, system: &dyn System<In = (), Out = ()>) -> u64;
+    /// Called once that step returns, with what `begin` returned.
+    fn end(self, begun: u64, step: ExecutorStep, system: &dyn System<In = (), Out = ()>);
+}
+
+/// The steps of a run no observer was installed for.
+#[derive(Clone, Copy)]
+pub(super) struct Unobserved;
+
+impl Steps for Unobserved {
+    const OBSERVED: bool = false;
+
+    #[inline(always)]
+    fn begin(self, _step: ExecutorStep, _system: &dyn System<In = (), Out = ()>) -> u64 {
+        0
+    }
+
+    #[inline(always)]
+    fn end(self, _begun: u64, _step: ExecutorStep, _system: &dyn System<In = (), Out = ()>) {}
+}
+
+impl Steps for &'static ExecutorObserver {
+    const OBSERVED: bool = true;
+
+    #[inline]
+    fn begin(self, step: ExecutorStep, system: &dyn System<In = (), Out = ()>) -> u64 {
+        (self.begin)(step, system)
+    }
+
+    #[inline]
+    fn end(self, begun: u64, step: ExecutorStep, system: &dyn System<In = (), Out = ()>) {
+        (self.end)(begun, step, system);
+    }
+}
+
 /// The observer installed now.
 #[inline]
 pub(super) fn current() -> Option<&'static ExecutorObserver> {

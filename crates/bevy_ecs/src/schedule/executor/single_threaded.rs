@@ -21,7 +21,11 @@ use crate::{
 #[cfg(feature = "hotpatching")]
 use crate::{change_detection::DetectChanges, HotPatchChanges};
 
-use super::{__rust_begin_short_backtrace, observer, ExecutorObserver, ExecutorStep};
+use super::{
+    __rust_begin_short_backtrace,
+    observer::{self, Steps, Unobserved},
+    ExecutorStep,
+};
 
 /// Runs the schedule using a single thread.
 ///
@@ -68,13 +72,44 @@ impl SystemExecutor for SingleThreadedExecutor {
             self.completed_systems |= skipped_systems;
         }
 
+        match observer::current() {
+            None => self.run_steps(schedule, world, error_handler, Unobserved),
+            Some(observer) => self.run_steps(schedule, world, error_handler, observer),
+        }
+    }
+
+    fn set_apply_final_deferred(&mut self, apply_final_deferred: bool) {
+        self.apply_final_deferred = apply_final_deferred;
+    }
+}
+
+impl SingleThreadedExecutor {
+    /// Creates a new single-threaded executor for use in a [`Schedule`].
+    ///
+    /// [`Schedule`]: crate::schedule::Schedule
+    pub const fn new() -> Self {
+        Self {
+            evaluated_sets: FixedBitSet::new(),
+            completed_systems: FixedBitSet::new(),
+            unapplied_systems: FixedBitSet::new(),
+            apply_final_deferred: true,
+        }
+    }
+
+    /// Runs the schedule's systems, taking `steps` around each step taken for
+    /// a system.
+    fn run_steps<S: Steps>(
+        &mut self,
+        schedule: &mut SystemSchedule,
+        world: &mut World,
+        error_handler: ErrorHandler,
+        steps: S,
+    ) {
         #[cfg(feature = "hotpatching")]
         let hotpatch_tick = world
             .get_resource_ref::<HotPatchChanges>()
             .map(|r| r.last_changed())
             .unwrap_or_default();
-
-        let observer = observer::current();
 
         for system_index in 0..schedule.systems.len() {
             let system = &mut schedule.systems[system_index].system;
@@ -84,19 +119,12 @@ impl SystemExecutor for SingleThreadedExecutor {
             #[cfg(feature = "trace")]
             let should_run_span = info_span!("check_conditions", name = name.to_string()).entered();
 
-            let conditions_observed = observer
-                .filter(|_| {
-                    !schedule.system_conditions[system_index].is_empty()
-                        || schedule.sets_with_conditions_of_systems[system_index]
-                            .ones()
-                            .any(|set_idx| !self.evaluated_sets.contains(set_idx))
-                })
-                .map(|observer| {
-                    (
-                        observer,
-                        (observer.begin)(ExecutorStep::Conditions, &**system),
-                    )
-                });
+            let conditions_begun = (S::OBSERVED
+                && (!schedule.system_conditions[system_index].is_empty()
+                    || schedule.sets_with_conditions_of_systems[system_index]
+                        .ones()
+                        .any(|set_idx| !self.evaluated_sets.contains(set_idx))))
+            .then(|| steps.begin(ExecutorStep::Conditions, &**system));
 
             let mut should_run = !self.completed_systems.contains(system_index);
             for set_idx in schedule.sets_with_conditions_of_systems[system_index].ones() {
@@ -133,8 +161,8 @@ impl SystemExecutor for SingleThreadedExecutor {
 
             should_run &= system_conditions_met;
 
-            if let Some((observer, begun)) = conditions_observed {
-                (observer.end)(begun, ExecutorStep::Conditions, &**system);
+            if let Some(begun) = conditions_begun {
+                steps.end(begun, ExecutorStep::Conditions, &**system);
             }
 
             #[cfg(feature = "trace")]
@@ -153,12 +181,11 @@ impl SystemExecutor for SingleThreadedExecutor {
             }
 
             if is_apply_deferred(&**system) {
-                self.apply_deferred(schedule, world, observer);
+                self.apply_deferred(schedule, world, steps);
                 continue;
             }
 
-            let run_observed =
-                observer.map(|observer| (observer, (observer.begin)(ExecutorStep::Run, &**system)));
+            let run_begun = S::OBSERVED.then(|| steps.begin(ExecutorStep::Run, &**system));
 
             let f = AssertUnwindSafe(|| {
                 if let Err(RunSystemError::Failed(err)) =
@@ -188,53 +215,34 @@ impl SystemExecutor for SingleThreadedExecutor {
                 (f)();
             }
 
-            if let Some((observer, begun)) = run_observed {
-                (observer.end)(begun, ExecutorStep::Run, &**system);
+            if let Some(begun) = run_begun {
+                steps.end(begun, ExecutorStep::Run, &**system);
             }
 
             self.unapplied_systems.insert(system_index);
         }
 
         if self.apply_final_deferred {
-            self.apply_deferred(schedule, world, observer);
+            self.apply_deferred(schedule, world, steps);
         }
         self.evaluated_sets.clear();
         self.completed_systems.clear();
     }
 
-    fn set_apply_final_deferred(&mut self, apply_final_deferred: bool) {
-        self.apply_final_deferred = apply_final_deferred;
-    }
-}
-
-impl SingleThreadedExecutor {
-    /// Creates a new single-threaded executor for use in a [`Schedule`].
-    ///
-    /// [`Schedule`]: crate::schedule::Schedule
-    pub const fn new() -> Self {
-        Self {
-            evaluated_sets: FixedBitSet::new(),
-            completed_systems: FixedBitSet::new(),
-            unapplied_systems: FixedBitSet::new(),
-            apply_final_deferred: true,
-        }
-    }
-
-    fn apply_deferred(
+    fn apply_deferred<S: Steps>(
         &mut self,
         schedule: &mut SystemSchedule,
         world: &mut World,
-        observer: Option<&'static ExecutorObserver>,
+        steps: S,
     ) {
         for system_index in self.unapplied_systems.ones() {
             let system = &mut schedule.systems[system_index].system;
-            match observer {
-                None => system.apply_deferred(world),
-                Some(observer) => {
-                    let begun = (observer.begin)(ExecutorStep::ApplyDeferred, &**system);
-                    system.apply_deferred(world);
-                    (observer.end)(begun, ExecutorStep::ApplyDeferred, &**system);
-                }
+            if S::OBSERVED {
+                let begun = steps.begin(ExecutorStep::ApplyDeferred, &**system);
+                system.apply_deferred(world);
+                steps.end(begun, ExecutorStep::ApplyDeferred, &**system);
+            } else {
+                system.apply_deferred(world);
             }
         }
 

@@ -1,11 +1,13 @@
 #[cfg(feature = "std")]
 mod multi_threaded;
+mod observer;
 mod single_threaded;
 
 use alloc::{vec, vec::Vec};
 use bevy_utils::prelude::DebugName;
 use core::any::TypeId;
 
+pub use self::observer::{set_executor_observer, ExecutorObserver, ExecutorStep};
 pub use self::single_threaded::SingleThreadedExecutor;
 
 #[cfg(feature = "std")]

@@ -185,36 +185,38 @@ impl ComponentSparseSet {
             assert_eq!(entity, self.entities[dense_index.index()]);
             self.dense.replace(dense_index, value, change_tick, caller);
         } else {
-            let dense_index = self.entities.len();
-            let capacity = self.entities.capacity();
+            super::observer::observed(|| {
+                let dense_index = self.entities.len();
+                let capacity = self.entities.capacity();
 
-            #[cfg(not(debug_assertions))]
-            self.entities.push(entity.index());
-            #[cfg(debug_assertions)]
-            self.entities.push(entity);
+                #[cfg(not(debug_assertions))]
+                self.entities.push(entity.index());
+                #[cfg(debug_assertions)]
+                self.entities.push(entity);
 
-            // If any of the following operations panic due to an allocation error, the state
-            // of the `ComponentSparseSet` will be left in an invalid state and potentially cause UB.
-            // We create an AbortOnPanic guard to force panics to terminate the process if this occurs.
-            let _guard = AbortOnPanic;
-            if capacity != self.entities.capacity() {
-                // SAFETY: An entity was just pushed onto `entities`, its capacity cannot be zero.
-                let new_capacity = unsafe { NonZero::new_unchecked(self.entities.capacity()) };
-                if let Some(capacity) = NonZero::new(capacity) {
-                    // SAFETY: This is using the capacity of the previous allocation.
-                    unsafe { self.dense.realloc(capacity, new_capacity) };
-                } else {
-                    self.dense.alloc(new_capacity);
+                // If any of the following operations panic due to an allocation error, the state
+                // of the `ComponentSparseSet` will be left in an invalid state and potentially cause UB.
+                // We create an AbortOnPanic guard to force panics to terminate the process if this occurs.
+                let _guard = AbortOnPanic;
+                if capacity != self.entities.capacity() {
+                    // SAFETY: An entity was just pushed onto `entities`, its capacity cannot be zero.
+                    let new_capacity = unsafe { NonZero::new_unchecked(self.entities.capacity()) };
+                    if let Some(capacity) = NonZero::new(capacity) {
+                        // SAFETY: This is using the capacity of the previous allocation.
+                        unsafe { self.dense.realloc(capacity, new_capacity) };
+                    } else {
+                        self.dense.alloc(new_capacity);
+                    }
                 }
-            }
 
-            // SAFETY: This entity index does not exist here yet, so there are no duplicates,
-            // and the entity index is `NonMaxU32` so the length must not be max either.
-            let table_row = unsafe { TableRow::new(NonMaxU32::new_unchecked(dense_index as u32)) };
-            self.dense.initialize(table_row, value, change_tick, caller);
-            self.sparse.insert(entity.index(), table_row);
+                // SAFETY: This entity index does not exist here yet, so there are no duplicates,
+                // and the entity index is `NonMaxU32` so the length must not be max either.
+                let table_row = unsafe { TableRow::new(NonMaxU32::new_unchecked(dense_index as u32)) };
+                self.dense.initialize(table_row, value, change_tick, caller);
+                self.sparse.insert(entity.index(), table_row);
 
-            core::mem::forget(_guard);
+                core::mem::forget(_guard);
+            });
         }
     }
 
@@ -728,10 +730,12 @@ impl SparseSets {
         component_info: &ComponentInfo,
     ) -> &mut ComponentSparseSet {
         if !self.sets.contains(component_info.id()) {
-            self.sets.insert(
-                component_info.id(),
-                ComponentSparseSet::new(component_info, 64),
-            );
+            super::observer::observed(|| {
+                self.sets.insert(
+                    component_info.id(),
+                    ComponentSparseSet::new(component_info, 64),
+                );
+            });
         }
 
         self.sets.get_mut(component_info.id()).unwrap()

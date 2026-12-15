@@ -516,25 +516,27 @@ impl Table {
     /// Reserves `additional` elements worth of capacity within the table.
     pub(crate) fn reserve(&mut self, additional: usize) {
         if (self.capacity() - self.entity_count() as usize) < additional {
-            let column_cap = self.capacity();
-            self.entities.reserve(additional);
+            super::observer::observed(|| {
+                let column_cap = self.capacity();
+                self.entities.reserve(additional);
 
-            // use entities vector capacity as driving capacity for all related allocations
-            let new_capacity = self.entities.capacity();
+                // use entities vector capacity as driving capacity for all related allocations
+                let new_capacity = self.entities.capacity();
 
-            if column_cap == 0 {
-                // SAFETY: the current capacity is 0
-                unsafe { self.alloc_columns(NonZeroUsize::new_unchecked(new_capacity)) };
-            } else {
-                // SAFETY:
-                // - `column_cap` is indeed the columns' capacity
-                unsafe {
-                    self.realloc_columns(
-                        NonZeroUsize::new_unchecked(column_cap),
-                        NonZeroUsize::new_unchecked(new_capacity),
-                    );
-                };
-            }
+                if column_cap == 0 {
+                    // SAFETY: the current capacity is 0
+                    unsafe { self.alloc_columns(NonZeroUsize::new_unchecked(new_capacity)) };
+                } else {
+                    // SAFETY:
+                    // - `column_cap` is indeed the columns' capacity
+                    unsafe {
+                        self.realloc_columns(
+                            NonZeroUsize::new_unchecked(column_cap),
+                            NonZeroUsize::new_unchecked(new_capacity),
+                        );
+                    };
+                }
+            });
         }
     }
 
@@ -801,20 +803,22 @@ impl Tables {
         }
 
         let tables = &mut self.tables;
-        let (_key, value) = self
-            .table_ids
-            .raw_entry_mut()
-            .from_key(component_ids)
-            .or_insert_with(|| {
-                let mut table = TableBuilder::with_capacity(0, component_ids.len());
-                for component_id in component_ids {
-                    table = table.add_column(components.get_info_unchecked(*component_id));
-                }
-                tables.push(table.build());
-                (component_ids.into(), TableId::from_usize(tables.len() - 1))
-            });
+        let table_ids = &mut self.table_ids;
+        super::observer::observed(|| {
+            let (_key, value) = table_ids
+                .raw_entry_mut()
+                .from_key(component_ids)
+                .or_insert_with(|| {
+                    let mut table = TableBuilder::with_capacity(0, component_ids.len());
+                    for component_id in component_ids {
+                        table = table.add_column(components.get_info_unchecked(*component_id));
+                    }
+                    tables.push(table.build());
+                    (component_ids.into(), TableId::from_usize(tables.len() - 1))
+                });
 
-        *value
+            *value
+        })
     }
 
     /// Iterates through all of the tables stored within in [`TableId`] order.

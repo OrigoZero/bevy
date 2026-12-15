@@ -21,11 +21,13 @@
 //! [`World::storages`]: crate::world::World::storages
 
 mod blob_array;
+mod observer;
 mod resource;
 mod sparse_set;
 mod table;
 mod thin_array_ptr;
 
+pub use observer::{set_storage_observer, StorageObserver};
 pub use resource::*;
 pub use sparse_set::*;
 pub use table::*;

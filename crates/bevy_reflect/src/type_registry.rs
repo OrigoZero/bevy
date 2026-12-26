@@ -1051,4 +1051,32 @@ mod test {
         let data = registration.data::<DataA>().unwrap();
         assert_eq!(data.0, 456);
     }
+
+    #[test]
+    fn serde_type_data_is_registered_with_its_feature() {
+        #[derive(Reflect, serde::Serialize, serde::Deserialize)]
+        #[reflect(Serialize, Deserialize, PartialEq)]
+        #[derive(PartialEq)]
+        struct Foo(i32);
+
+        for registration in [
+            Foo::get_type_registration(),
+            i32::get_type_registration(),
+            alloc::borrow::Cow::<'static, str>::get_type_registration(),
+        ] {
+            let path = registration.type_info().type_path();
+            let with_serde = cfg!(feature = "serde_type_data");
+            assert_eq!(
+                registration.contains::<ReflectSerialize>(),
+                with_serde,
+                "{path}"
+            );
+            assert_eq!(
+                registration.contains::<ReflectDeserialize>(),
+                with_serde,
+                "{path}"
+            );
+            assert!(registration.contains::<ReflectFromPtr>(), "{path}");
+        }
+    }
 }

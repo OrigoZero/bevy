@@ -2,7 +2,14 @@
 
 use crate::{serialization::SerializationDataDef, where_clause_options::WhereClauseOptions};
 use quote::quote;
-use syn::Type;
+use syn::{Ident, Type};
+
+/// Whether the type data `data`, named in a `#[reflect(...)]` attribute, is part of
+/// a type's registration: the `serde` ones are with the `serde_type_data` feature.
+fn is_registered(data: &Ident) -> bool {
+    cfg!(feature = "serde_type_data")
+        || !(data == "ReflectSerialize" || data == "ReflectDeserialize")
+}
 
 /// Creates the `GetTypeRegistration` impl for the given type data.
 pub(crate) fn impl_get_type_registration<'a>(
@@ -13,7 +20,15 @@ pub(crate) fn impl_get_type_registration<'a>(
     let meta = where_clause_options.meta();
     let type_path = meta.type_path();
     let bevy_reflect_path = meta.bevy_reflect_path();
-    let registration_data = meta.attrs().idents();
+    let registration_data = meta.attrs().idents().iter().map(|data| {
+        if is_registered(data) {
+            quote!(registration.register_type_data::<#data, Self>();)
+        } else {
+            // Names the type data, so the import the attribute needs is used
+            // whether the data is registered or not.
+            quote!(const _: ::core::marker::PhantomData<#data> = ::core::marker::PhantomData;)
+        }
+    });
 
     let type_deps_fn = type_dependencies.map(|deps| {
         quote! {
@@ -49,7 +64,7 @@ pub(crate) fn impl_get_type_registration<'a>(
                 registration.insert::<#bevy_reflect_path::ReflectFromPtr>(#bevy_reflect_path::FromType::<Self>::from_type());
                 #from_reflect_data
                 #serialization_data
-                #(registration.register_type_data::<#registration_data, Self>();)*
+                #(#registration_data)*
                 registration
             }
 

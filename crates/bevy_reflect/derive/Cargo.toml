@@ -17,6 +17,8 @@ default = []
 reflect_documentation = []
 # Enables macro logic related to function reflection
 functions = []
+# Registers the `ReflectSerialize` and `ReflectDeserialize` type data named by `#[reflect(Serialize, Deserialize)]`
+serde_type_data = []
 # Enables automatic reflect registration. Does nothing by itself, 
 # must select `auto_register_inventory` or `auto_register_static` to make it work.
 auto_register = []

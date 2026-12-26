@@ -10,7 +10,14 @@ keywords = ["bevy"]
 rust-version = "1.85.0"
 
 [features]
-default = ["std", "smallvec", "indexmap", "debug", "auto_register_inventory"]
+default = [
+  "std",
+  "smallvec",
+  "indexmap",
+  "debug",
+  "auto_register_inventory",
+  "serde_type_data",
+]
 
 # Features
 
@@ -19,6 +26,13 @@ reflect_documentation = ["bevy_reflect_derive/reflect_documentation"]
 
 ## Enables function reflection
 functions = ["bevy_reflect_derive/functions"]
+
+## Registers the `ReflectSerialize` and `ReflectDeserialize` type data that
+## `#[reflect(Serialize, Deserialize)]` names, which `ReflectSerializer` and
+## `ReflectDeserializer` read a value of such a type through. A build that never
+## serializes by reflection leaves it out, with the code each registered type
+## brings for it.
+serde_type_data = ["bevy_reflect_derive/serde_type_data"]
 
 # Debugging Features
 

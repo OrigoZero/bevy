@@ -291,9 +291,13 @@ impl FromReflect for Cow<'static, Path> {
 impl GetTypeRegistration for Cow<'static, Path> {
     fn get_type_registration() -> TypeRegistration {
         let mut registration = TypeRegistration::of::<Self>();
-        registration.insert::<ReflectDeserialize>(FromType::<Self>::from_type());
+        if cfg!(feature = "serde_type_data") {
+            registration.insert::<ReflectDeserialize>(FromType::<Self>::from_type());
+        }
         registration.insert::<ReflectFromPtr>(FromType::<Self>::from_type());
-        registration.insert::<ReflectSerialize>(FromType::<Self>::from_type());
+        if cfg!(feature = "serde_type_data") {
+            registration.insert::<ReflectSerialize>(FromType::<Self>::from_type());
+        }
         registration.insert::<ReflectFromReflect>(FromType::<Self>::from_type());
         registration
     }

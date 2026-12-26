@@ -116,10 +116,14 @@ impl Typed for Cow<'static, str> {
 impl GetTypeRegistration for Cow<'static, str> {
     fn get_type_registration() -> TypeRegistration {
         let mut registration = TypeRegistration::of::<Cow<'static, str>>();
-        registration.insert::<ReflectDeserialize>(FromType::<Cow<'static, str>>::from_type());
+        if cfg!(feature = "serde_type_data") {
+            registration.insert::<ReflectDeserialize>(FromType::<Cow<'static, str>>::from_type());
+        }
         registration.insert::<ReflectFromPtr>(FromType::<Cow<'static, str>>::from_type());
         registration.insert::<ReflectFromReflect>(FromType::<Cow<'static, str>>::from_type());
-        registration.insert::<ReflectSerialize>(FromType::<Cow<'static, str>>::from_type());
+        if cfg!(feature = "serde_type_data") {
+            registration.insert::<ReflectSerialize>(FromType::<Cow<'static, str>>::from_type());
+        }
         registration
     }
 }

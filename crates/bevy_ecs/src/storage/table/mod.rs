@@ -540,6 +540,36 @@ impl Table {
         }
     }
 
+    /// Reallocates the table for the rows it holds when it is more than twice
+    /// as large as `keep` rows and as those rows need, down to the power of
+    /// two that holds the larger of the two. Answers the rows of capacity it
+    /// let go of.
+    pub(crate) fn release_spare_capacity(&mut self, keep: NonZeroUsize) -> usize {
+        let capacity = self.capacity();
+        let wanted = self.entities.len().max(keep.get());
+        if capacity / 2 < wanted || capacity == 0 {
+            return 0;
+        }
+        let shrunk = super::observer::observed(|| {
+            self.entities.shrink_to(wanted.next_power_of_two());
+            let shrunk = self.entities.capacity();
+            if shrunk != capacity {
+                // SAFETY:
+                // - `capacity` is the columns' capacity, read before the entity list shrank
+                // - `shrunk` holds the entity list's length, which is every column's, and
+                //   `wanted` is at least one, so both capacities are above zero
+                unsafe {
+                    self.realloc_columns(
+                        NonZeroUsize::new_unchecked(capacity),
+                        NonZeroUsize::new_unchecked(shrunk),
+                    );
+                };
+            }
+            shrunk
+        });
+        capacity - shrunk
+    }
+
     /// Allocate memory for the columns in the [`Table`]
     ///
     /// # Panics
@@ -831,6 +861,16 @@ impl Tables {
         for table in &mut self.tables {
             table.clear();
         }
+    }
+
+    /// Gives back the capacity each table holds past what its rows need, as
+    /// [`World::release_spare_tables`](crate::world::World::release_spare_tables)
+    /// states. Answers how many tables it reallocated.
+    pub(crate) fn release_spare_capacity(&mut self, keep: NonZeroUsize) -> usize {
+        self.tables
+            .iter_mut()
+            .filter_map(|table| (table.release_spare_capacity(keep) > 0).then_some(()))
+            .count()
     }
 
     pub(crate) fn check_change_ticks(&mut self, check: CheckChangeTicks) {

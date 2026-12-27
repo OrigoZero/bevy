@@ -67,7 +67,7 @@ use alloc::{boxed::Box, vec::Vec};
 use bevy_platform::sync::atomic::{AtomicU32, Ordering};
 use bevy_ptr::{move_as_ptr, MovingPtr, OwningPtr, Ptr};
 use bevy_utils::prelude::DebugName;
-use core::{any::TypeId, fmt, mem::ManuallyDrop};
+use core::{any::TypeId, fmt, mem::ManuallyDrop, num::NonZeroUsize};
 use log::warn;
 use unsafe_world_cell::UnsafeWorldCell;
 
@@ -3201,6 +3201,40 @@ impl World {
         self.allocator.restart();
     }
 
+    /// Gives back the memory the world's tables hold for rows they no longer
+    /// store, and answers how many tables it reallocated.
+    ///
+    /// A table's columns grow as entities enter it and keep their size as they
+    /// leave, so a world that once stood many entities, or passed them through
+    /// an archetype on their way to another, holds the columns of the most it
+    /// ever stored at once. Each table more than twice as large as both its rows
+    /// and `keep` need is reallocated down to the power of two that holds the
+    /// larger of the two; every other table is left as it is. The entities, their
+    /// components and their change ticks stay as they are.
+    ///
+    /// It walks every table of the world, and moves the rows of those it
+    /// reallocates, so it is a call for a moment after many entities came or
+    /// went and not for every frame.
+    ///
+    /// ```
+    /// # use bevy_ecs::prelude::*;
+    /// # use core::num::NonZeroUsize;
+    /// #[derive(Component)]
+    /// struct Position(f32);
+    ///
+    /// let mut world = World::new();
+    /// let crowd: Vec<Entity> = world.spawn_batch((0..1000).map(|i| Position(i as f32))).collect();
+    /// for entity in crowd {
+    ///     world.despawn(entity);
+    /// }
+    /// let keep = NonZeroUsize::new(64).unwrap();
+    /// assert_eq!(world.release_spare_tables(keep), 1);
+    /// assert_eq!(world.release_spare_tables(keep), 0);
+    /// ```
+    pub fn release_spare_tables(&mut self, keep: NonZeroUsize) -> usize {
+        self.storages.tables.release_spare_capacity(keep)
+    }
+
     /// Clears all resources in this [`World`].
     ///
     /// **Note:** Any resource fetch to this [`World`] will fail unless they are re-initialized,
@@ -3943,6 +3977,56 @@ mod tests {
 
             drop_log.to_owned()
         }
+    }
+
+    /// A table a crowd left keeps room for `keep` rows, the table a crowd passed
+    /// through on its way to another gives its columns back while the crowd
+    /// stands, and what the standing rows hold is unchanged and still grows.
+    #[test]
+    fn spare_tables_are_released_and_the_rows_they_keep_stand() {
+        #[derive(Component)]
+        struct Named(String);
+        #[derive(Component)]
+        struct Placed(u64);
+
+        let mut world = World::new();
+        let keep = core::num::NonZeroUsize::new(16).unwrap();
+        let room = |world: &World| -> Vec<(usize, usize)> {
+            let tables = world.storages().tables.iter();
+            tables
+                .filter(|table| table.entity_capacity() > 0)
+                .map(|table| (table.entity_count() as usize, table.entity_capacity()))
+                .collect()
+        };
+        let crowd: Vec<_> = (0..1000)
+            .map(|i| world.spawn(Named(i.to_string())).id())
+            .collect();
+        for (i, entity) in crowd.iter().enumerate() {
+            world.entity_mut(*entity).insert(Placed(i as u64));
+        }
+        assert_eq!(room(&world), vec![(0, 1024), (1000, 1024)]);
+        let tick = world.entity(crowd[7]).get_change_ticks::<Placed>().unwrap();
+
+        assert_eq!(world.release_spare_tables(keep), 1);
+        assert_eq!(room(&world), vec![(0, 16), (1000, 1024)]);
+        for entity in &crowd[300..] {
+            world.despawn(*entity);
+        }
+        assert_eq!(world.release_spare_tables(keep), 1);
+        assert_eq!(room(&world), vec![(0, 16), (300, 512)]);
+        assert_eq!(world.release_spare_tables(keep), 0);
+
+        for (i, entity) in crowd[..300].iter().enumerate() {
+            let entity = world.entity(*entity);
+            assert_eq!(entity.get::<Named>().unwrap().0, i.to_string());
+            assert_eq!(entity.get::<Placed>().unwrap().0, i as u64);
+        }
+        let kept = world.entity(crowd[7]).get_change_ticks::<Placed>().unwrap();
+        assert_eq!((kept.added, kept.changed), (tick.added, tick.changed));
+        for i in 0..1000 {
+            world.spawn((Named(String::new()), Placed(i)));
+        }
+        assert_eq!(room(&world), vec![(0, 16), (1300, 2048)]);
     }
 
     #[test]
